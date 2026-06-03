@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Yuno — Capability Map</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<style>
+:root{
+  --bg:#0a0b0e;--surface:#101318;--surface-2:#161a21;--surface-3:#1d222b;
+  --border:rgba(255,255,255,.09);--border-2:rgba(255,255,255,.16);
+  --text:#e8ebef;--dim:#9aa1ab;--faint:#646b76;
+  --ok:#4ade80;--accent:#b6f24a;--on-accent:#0a0b0e;--violet:#c084fc;--blue:#5b9dff;
+  --ui:'IBM Plex Sans',system-ui,sans-serif;--disp:'Space Grotesk',sans-serif;--mono:'JetBrains Mono',monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:#000;overflow:hidden;font-family:var(--ui)}
+#stage{position:fixed;inset:0;background:#000}
+.sheet{position:absolute;top:0;left:0;transform-origin:top left;width:1600px;height:1040px;background:var(--bg);color:var(--text);
+  overflow:hidden;display:flex;flex-direction:column;padding:48px 64px 40px;
+  background-image:radial-gradient(rgba(255,255,255,.022) 1.3px,transparent 1.3px);background-size:32px 32px}
+
+.head{display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:26px}
+.lhs{display:flex;align-items:center;gap:16px}
+.brand-mark{display:grid;place-items:center;width:46px;height:46px;border-radius:13px;background:var(--accent);color:var(--on-accent);box-shadow:0 0 26px color-mix(in oklch,var(--accent) 45%,transparent)}
+.h-title{font-family:var(--disp);font-size:30px;font-weight:600;letter-spacing:-.02em;line-height:1.1}
+.h-sub{font-size:15px;color:var(--dim);margin-top:3px}
+.legend{display:flex;gap:18px;align-items:center;font-size:12.5px;color:var(--faint);font-family:var(--mono)}
+.legend .d{display:inline-flex;align-items:center;gap:7px}
+.dot{width:9px;height:9px;border-radius:50%}
+.dot.f{background:var(--accent)}
+.dot.h{border:1.5px solid var(--faint)}
+
+.tier{margin-bottom:16px}
+.tier-lab{font-family:var(--mono);font-size:12.5px;text-transform:uppercase;letter-spacing:.12em;color:var(--faint);margin-bottom:10px;display:flex;align-items:center;gap:12px}
+.tier-lab::after{content:'';flex:1;height:1px;background:var(--border)}
+
+/* experience band */
+.exp{display:grid;grid-template-columns:repeat(5,1fr);gap:14px}
+.exp .cell{background:color-mix(in oklch,var(--accent) 7%,var(--surface-2));border:1px solid color-mix(in oklch,var(--accent) 32%,transparent);
+  border-radius:13px;padding:15px 17px}
+.exp .cell b{font-family:var(--disp);font-size:17px;font-weight:600;display:block}
+.exp .cell span{font-size:12.5px;color:var(--dim)}
+
+/* domain grid */
+.domains{flex:1;display:grid;grid-template-columns:repeat(3,1fr);grid-auto-rows:1fr;gap:14px}
+.dom{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:17px 19px;display:flex;flex-direction:column}
+.dom-h{display:flex;align-items:center;gap:11px;margin-bottom:13px}
+.dom-ic{display:grid;place-items:center;width:32px;height:32px;border-radius:9px;background:color-mix(in oklch,var(--accent) 12%,transparent);color:var(--accent);border:1px solid color-mix(in oklch,var(--accent) 26%,transparent);flex-shrink:0}
+.dom-h b{font-family:var(--disp);font-size:18px;font-weight:600}
+.caps{display:flex;flex-wrap:wrap;gap:8px}
+.cap{display:inline-flex;align-items:center;gap:8px;font-size:13.5px;color:var(--dim);background:var(--surface-2);
+  border:1px solid var(--border);padding:7px 12px;border-radius:8px}
+.cap .dot{flex-shrink:0}
+.cap.star{border-color:color-mix(in oklch,var(--accent) 38%,transparent);color:var(--text)}
+
+/* foundation band */
+.found{display:grid;grid-template-columns:repeat(6,1fr);gap:13px}
+.found .cell{background:var(--surface-2);border:1px solid var(--border-2);border-radius:12px;padding:13px 15px;text-align:left}
+.found .cell b{font-family:var(--disp);font-size:15px;font-weight:600;display:block}
+.found .cell span{font-size:12px;color:var(--faint);font-family:var(--mono)}
+.found.rt .cell:first-child{border-color:color-mix(in oklch,var(--violet) 45%,transparent);background:color-mix(in oklch,var(--violet) 8%,var(--surface-2))}
+.found.rt .cell:first-child b{color:var(--violet)}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="sheet">
+
+    <div class="head">
+      <div class="lhs">
+        <span class="brand-mark"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 7l8-4 8 4v10l-8 4-8-4z"/></svg></span>
+        <div><div class="h-title">Yuno — Capability Map</div><div class="h-sub">What the platform does, grouped by domain · experience surfaces on top, capability domains in the middle, runtime foundation below</div></div>
+      </div>
+      <div class="legend">
+        <span class="d"><span class="dot f"></span> shown in the prototype</span>
+        <span class="d"><span class="dot h"></span> runtime / platform</span>
+      </div>
+    </div>
+
+    <!-- EXPERIENCE -->
+    <div class="tier">
+      <div class="tier-lab">Experience · web UI surfaces</div>
+      <div class="exp">
+        <div class="cell"><b>Mission Control</b><span>Fleet status &amp; spend</span></div>
+        <div class="cell"><b>Agent Studio</b><span>Configure an agent</span></div>
+        <div class="cell"><b>Workflow Builder</b><span>Connect agents</span></div>
+        <div class="cell"><b>Monitoring</b><span>Live activity &amp; cost</span></div>
+        <div class="cell"><b>Channel Chat</b><span>Talk to an agent</span></div>
+      </div>
+    </div>
+
+    <!-- DOMAINS -->
+    <div class="tier" style="flex:1;display:flex;flex-direction:column">
+      <div class="tier-lab">Capability domains</div>
+      <div class="domains">
+
+        <div class="dom">
+          <div class="dom-h"><span class="dom-ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a4 4 0 0 1 4 4v1a4 4 0 0 1-8 0V7a4 4 0 0 1 4-4zM5 21v-1a7 7 0 0 1 14 0v1"/></svg></span><b>Agent Lifecycle</b></div>
+          <div class="caps">
+            <span class="cap"><span class="dot f"></span>Create</span><span class="cap"><span class="dot f"></span>Edit</span><span class="cap"><span class="dot f"></span>Delete</span><span class="cap"><span class="dot f"></span>Clone</span><span class="cap"><span class="dot f"></span>From template</span>
+          </div>
+        </div>
+
+        <div class="dom">
+          <div class="dom-h"><span class="dom-ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span><b>Personality &amp; Model</b></div>
+          <div class="caps">
+            <span class="cap"><span class="dot f"></span>System prompt · SOUL.md</span><span class="cap"><span class="dot f"></span>Model select</span><span class="cap"><span class="dot f"></span>Role &amp; voice</span><span class="cap"><span class="dot f"></span>Channels on/off</span>
+          </div>
+        </div>
+
+        <div class="dom">
+          <div class="dom-h"><span class="dom-ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 7a4 4 0 0 1-5.5 5.5L4 17l3 3 4.5-4.5A4 4 0 0 1 17 10l-3-3z"/></svg></span><b>Tools &amp; Skills</b></div>
+          <div class="caps">
+            <span class="cap"><span class="dot f"></span>Tool grants</span><span class="cap"><span class="dot f"></span>Skill builder</span><span class="cap"><span class="dot f"></span>Tool library</span><span class="cap"><span class="dot h"></span>Sandboxed exec</span>
+          </div>
+        </div>
+
+        <div class="dom">
+          <div class="dom-h"><span class="dom-ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a4 4 0 0 0-4 4 4 4 0 0 0-1 7.9V18a3 3 0 0 0 6 0M12 3a4 4 0 0 1 4 4 4 4 0 0 1 1 7.9V18a3 3 0 0 1-6 0"/></svg></span><b>Memory &amp; Knowledge</b></div>
+          <div class="caps">
+            <span class="cap"><span class="dot f"></span>Persistent facts</span><span class="cap"><span class="dot h"></span>Cross-session recall</span><span class="cap"><span class="dot h"></span>Consolidation</span><span class="cap"><span class="dot f"></span>KB recall</span>
+          </div>
+        </div>
+
+        <div class="dom">
+          <div class="dom-h"><span class="dom-ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z"/></svg></span><b>Scheduling &amp; Triggers</b></div>
+          <div class="caps">
+            <span class="cap"><span class="dot f"></span>Cron</span><span class="cap"><span class="dot f"></span>Interval</span><span class="cap"><span class="dot f"></span>Event-driven</span><span class="cap"><span class="dot f"></span>On-message</span>
+          </div>
+        </div>
+
+        <div class="dom">
+          <div class="dom-h"><span class="dom-ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM18 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM18 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM8 6h6a4 4 0 0 1 4 4v6M6 8v8a2 2 0 0 0 2 2h6"/></svg></span><b>Orchestration</b></div>
+          <div class="caps">
+            <span class="cap"><span class="dot f"></span>Visual builder</span><span class="cap"><span class="dot f"></span>Execution order</span><span class="cap"><span class="dot f"></span>Conditions</span><span class="cap star"><span class="dot f"></span>Feedback loops</span><span class="cap"><span class="dot f"></span>Templates</span>
+          </div>
+        </div>
+
+        <div class="dom">
+          <div class="dom-h"><span class="dom-ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.3 7.3L3 21l1.7-6.7A8 8 0 1 1 21 12z"/></svg></span><b>Communication</b></div>
+          <div class="caps">
+            <span class="cap"><span class="dot f"></span>Inter-agent messages</span><span class="cap"><span class="dot h"></span>Async bus</span><span class="cap"><span class="dot f"></span>Persisted trail</span><span class="cap star"><span class="dot f"></span>WhatsApp · Telegram · Slack</span>
+          </div>
+        </div>
+
+        <div class="dom">
+          <div class="dom-h"><span class="dom-ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z"/></svg></span><b>Governance &amp; Safety</b></div>
+          <div class="caps">
+            <span class="cap"><span class="dot f"></span>Autonomy levels</span><span class="cap"><span class="dot f"></span>Approval gates</span><span class="cap"><span class="dot f"></span>Cost cap</span><span class="cap"><span class="dot f"></span>Rate limit</span><span class="cap"><span class="dot f"></span>Blocked actions</span>
+          </div>
+        </div>
+
+        <div class="dom">
+          <div class="dom-h"><span class="dom-ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3 8 4-16 3 8h4"/></svg></span><b>Observability</b></div>
+          <div class="caps">
+            <span class="cap"><span class="dot f"></span>Live status</span><span class="cap"><span class="dot f"></span>Activity logs</span><span class="cap"><span class="dot f"></span>Message view</span><span class="cap"><span class="dot f"></span>Token &amp; cost</span><span class="cap"><span class="dot f"></span>Reliability</span>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- FOUNDATION -->
+    <div class="tier" style="margin-bottom:0">
+      <div class="tier-lab">Platform foundation · runs fully local from a single command</div>
+      <div class="found rt">
+        <div class="cell"><b>OpenClaw runtime</b><span>executes agents</span></div>
+        <div class="cell"><b>Tool execution</b><span>sandboxed</span></div>
+        <div class="cell"><b>Message bus</b><span>async + persisted</span></div>
+        <div class="cell"><b>Persistence</b><span>SQLite</span></div>
+        <div class="cell"><b>Real-time</b><span>WebSocket</span></div>
+        <div class="cell"><b>Deployment</b><span>local · one command</span></div>
+      </div>
+    </div>
+
+  </div>
+</div>
+<script>
+  function fit(){
+    const s=document.querySelector('.sheet');
+    const k=Math.min(window.innerWidth/1600, window.innerHeight/1040);
+    const ox=(window.innerWidth-1600*k)/2, oy=(window.innerHeight-1040*k)/2;
+    s.style.transform='translate('+ox+'px,'+oy+'px) scale('+k+')';
+  }
+  window.addEventListener('resize',fit); fit();
+</script>
+</body>
+</html>

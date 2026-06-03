@@ -1,0 +1,45 @@
+# ── Secrets / local env — NEVER commit ───────────────────────────────────────
+.env
+.env.*
+!.env.example
+
+# ── Terraform ────────────────────────────────────────────────────────────────
+# tfvars and state hold secrets (Anthropic API key, generated RDS password) in
+# PLAINTEXT. Only the non-secret template (example.tfvars) is committed.
+*.tfvars
+!infra/example.tfvars
+*.tfstate
+*.tfstate.*
+.terraform/
+crash.log
+crash.*.log
+# .terraform.lock.hcl is intentionally NOT ignored (pins provider versions).
+
+# ── Python (backend) ─────────────────────────────────────────────────────────
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Local SQLite database (created at runtime)
+*.db
+
+# Agent runtime sandboxes (per-run temp workspaces)
+.openclaw-workspaces/
+
+# ── Node / frontend ──────────────────────────────────────────────────────────
+node_modules/
+dist/
+*.local
+
+# ── Local tooling / editor / OS ──────────────────────────────────────────────
+.claude/
+.cursor/
+.DS_Store
+Thumbs.db

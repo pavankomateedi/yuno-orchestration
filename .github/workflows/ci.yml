@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  backend-gate:
+    name: Backend (ruff + mypy + pytest + dual-engine eval gate)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install backend (with server + dev extras)
+        # server extras pull in langgraph + the Postgres checkpointer, which the
+        # dual-engine golden test needs; dev pulls ruff/mypy/pytest/httpx.
+        run: pip install -e ".[dev,server]"
+
+      - name: Verify gate (ruff + strict mypy + pytest --cov + golden set on both engines)
+        run: python scripts/verify.py
+
+  frontend-build:
+    name: Frontend (typecheck + Vite production build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install frontend deps
+        run: npm ci || npm install
+
+      - name: Build SPA (tsc + vite)
+        run: npm run build
+
+  terraform-validate:
+    name: Infra (terraform fmt + validate)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+
+      - name: Format check
+        run: terraform fmt -check -recursive
+
+      - name: Validate (no backend / no credentials needed)
+        run: |
+          terraform init -backend=false
+          terraform validate
