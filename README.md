@@ -239,3 +239,9 @@ backend/    Python: domain, application (custom + langgraph engines / guardrails
 frontend/   React + TS + Vite SPA (the six screens), design tokens from design/styles.css
 design/     original HTML/JSX design reference (not production code)
 ```
+
+---
+
+## License
+
+[MIT](LICENSE) © 2026 Pavan Komateedi.
