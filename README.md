@@ -2,6 +2,10 @@
 
 Create configurable AI agents, connect them in multi-agent workflows with conditions and feedback loops, run them through a Claude tool-use loop or a key-free demo runtime, and watch every handoff live. Each agent has an autonomy level. Approval gates can pause a run. With the LangGraph engine, a run can resume from its checkpoint: in-process by default, or in Postgres when that database is configured.
 
+![Dev Environment demo on the key-free runtime](docs/dev-environment-run.gif)
+
+Recorded locally in the browser with `YUNO_RUNTIME=demo` and no API key. The clip shows Mission Control, Sentry's blocked action `approve own diffs` and supervised autonomy, then a Test run of the seeded Dev Environment workflow. The trigger is the UI's synthetic text `Manual run from builder`. The run completes at Shipped to staging with 1 loop: Sentry's handoff back to Atlas is marked as a loop, then Vector reaches the output. Live Monitoring replays those handoffs.
+
 ![Architecture one-pager](Architecture%20One-Pager.png)
 
 ## The problem
