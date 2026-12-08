@@ -1,246 +1,169 @@
-# Yuno — AI Agent Orchestration Platform
+# Yuno: AI Agent Orchestration Platform
 
-Create AI agents, configure how they behave (personality, model, tools, memory,
-schedule, skills, interaction rules, guardrails), connect them into **multi-agent
-workflows** with conditions and feedback loops, run them on a real agent runtime,
-chat with one through **Slack**, and watch everything live.
+Create configurable AI agents, connect them in multi-agent workflows with conditions and feedback loops, run them through a Claude tool-use loop or a key-free demo runtime, and watch every handoff live. Each agent has an autonomy level. Approval gates can pause a run. With the LangGraph engine, a run can resume from its checkpoint: in-process by default, or in Postgres when that database is configured.
 
-This repo contains the working implementation. The original design reference lives
-in [`design/`](design/) and the architecture rationale in
-[`Architecture.html`](Architecture.html) / [`Yuno Architecture.pptx`](Yuno%20Architecture.pptx).
+![Architecture one-pager](Architecture%20One-Pager.png)
 
-![Architecture](Architecture%20One-Pager.png)
+## The problem
 
----
+Teams that want several agents to work together usually end up with hardcoded pipelines, no way to pause for a human, no record of which agent told which what, and run state that disappears when a process restarts. Yuno stores the workflow (order, conditions, loops) as data, enforces guardrails on every agent turn, and writes agents, workflows, runs, and the message trail to SQLite or Postgres. LangGraph checkpoints stay in-process until a Postgres URL is set.
+
+## What it does
+
+- **Configurable agents.** The agent screen edits personality (the prompt), model, tools, memory, schedule, skills, channels, autonomy, and guardrails. Records persist through the API under `/api/agents`.
+- **Workflows as data.** Nodes and edges, including condition nodes and loop edges, live in the database. The Workflows screen (titled Workflow Builder) renders that graph and starts a test run. An empty database is seeded from [`backend/src/yuno/eval/seeds.py`](backend/src/yuno/eval/seeds.py) when `YUNO_SEED` is on (the default): Dev Environment (coder, reviewer, loop back on reject, deployer), Research Pipeline, and Support Triage.
+- **Two engines behind one port.** The default custom graph executor, and a LangGraph engine selected with `YUNO_ENGINE=langgraph`. LangGraph compiles the same workflow into a `StateGraph` with a checkpointer. Resume is `POST /api/runs/{id}/resume` (202). The custom engine has no checkpointer; `RunService.resume` rejects that call and tells you to set `YUNO_ENGINE=langgraph`.
+- **Three runtimes, one port.** `YUNO_RUNTIME=demo` (default) is key-free and deterministic: a reviewer role rejects on the first turn of a run and approves on the next, so the seeded Dev Environment loop runs without a model key. `YUNO_RUNTIME=anthropic` runs a Claude tool-use loop (`AnthropicRuntime`) and executes the tools it knows how to run in a sandbox. `YUNO_RUNTIME=openclaw` shells out to the `openclaw` CLI. The production image installs that CLI only when built with `--build-arg WITH_OPENCLAW=1`.
+- **Channels.** Slack uses Socket Mode when both `YUNO_SLACK_BOT_TOKEN` and `YUNO_SLACK_APP_TOKEN` are set. WhatsApp uses the Cloud API webhook at `/api/channels/whatsapp`; `X-Hub-Signature-256` is checked against the raw body before the payload is trusted. `POST /api/channels/inbound` hits the same `ChannelService`.
+- **Async runs and a live feed.** `POST /api/workflows/{id}/run` returns 202 and a `run_id`. The graph runs on a background thread. Events stream on the WebSocket at `/api/ws/feed`. Poll `GET /api/runs/{id}` and read the persisted handoffs at `GET /api/runs/{id}/messages`.
+
+`AnthropicRuntime` maps every configured model id onto a Claude model, counts tokens from the API usage fields, and estimates cost with the rates in [`backend/src/yuno/infrastructure/anthropic_runtime.py`](backend/src/yuno/infrastructure/anthropic_runtime.py). The tool loop is capped at 6 model turns (`_MAX_TURNS`).
 
 ## Architecture
 
-Four layers, dependencies pointing inward — the boundaries the brief grades on.
-The orchestrator owns no agent logic; the runtime owns no persistence.
-
-```text
-┌───────────────────────────── UI layer ─────────────────────────────┐
-│  React + TypeScript + Vite  (frontend/)                             │
-│  Mission Control · Agent Config · Workflow Builder · Monitoring ·   │
-│  Channel Chat        — talks REST + WebSocket to the backend        │
-└──────────────┬─────────────────────────────────────────────────────┘
-               │  REST (CRUD, run)            WebSocket (live feed)
-┌──────────────▼───────────── Orchestration backend ─────────────────┐
-│  Python · FastAPI  (backend/src/yuno/api)                          │
-│  application/  TWO engines behind one Engine port: custom graph      │
-│                executor + LangGraph (durable, resumable) ·          │
-│                guardrails · channels · runs (async 202 + resume) ·  │
-│                agents — + PORTS                                     │
-│  domain/       pure entities + invariants (no framework/I-O)        │
-└───────┬─────────────────────────────────┬──────────────────────────┘
-        │ Runtime port                     │ repository / store / checkpoint ports
-┌───────▼──────────────┐          ┌────────▼───────────────────────────┐
-│  Agent runtime        │          │  Persistence — SQLite (default) or  │
-│  Claude API + tool     │          │  Postgres/RDS. agents · workflows · │
-│  loop (Anthropic) via  │          │  message trail · run history +      │
-│  a swappable Runtime   │          │  LangGraph run-state checkpoints.   │
-│  port (+ demo/fake)    │          │  Behind repository/checkpoint ports.│
-└───────────────────────┘          └─────────────────────────────────────┘
-        │ sandboxed tool calls (shell/file/git/python/http in a per-run temp workdir)
-┌───────▼──────────────────────────────────────────────────────────────┐
-│  External channel — Slack (Socket Mode) + WhatsApp (Cloud API webhook) │
-│  a human DMs the agent; the same ChannelService backs the REST path    │
-└────────────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TB
+  subgraph uiLayer [UI layer]
+    MC[Mission Control]
+    AC[Agent Config]
+    WF[Workflows]
+    MON[Monitoring]
+    CC[Channel Chat]
+    TPL[Templates]
+  end
+  MC -->|REST| API[FastAPI backend]
+  MON -->|WebSocket| API
+  subgraph appLayer [Application layer]
+    ENG[Engine port]
+    GR[Guardrails]
+    RUNS[Async runs and resume]
+    CH[Channels]
+  end
+  API --> ENG
+  API --> GR
+  API --> RUNS
+  API --> CH
+  ENG --> RT[Runtime port]
+  RT --> SBX[Sandboxed tools]
+  RUNS --> STORE[SQLite or Postgres]
+  CH --> SLACK[Slack]
+  CH --> WA[WhatsApp]
 ```
 
-**Why these choices** (full rationale in `Architecture.html`):
+The UI is React, TypeScript, and Vite (`frontend/`). The API is FastAPI, mounted at `/api` (`backend/src/yuno/api/app.py`). The engine port is the custom executor or LangGraph. The runtime port is demo, Anthropic, or OpenClaw. The default store is SQLite. A Postgres URL (`YUNO_DATABASE_URL`, or `YUNO_PG_*`) moves the store and the LangGraph checkpointer to Postgres. On AWS, that Postgres instance is the optional RDS database in [`infra/rds.tf`](infra/rds.tf).
 
-- **Runtime → Claude API + a tool-execution loop (the OpenClaw tradeoff).** The
-  brief names OpenClaw as the runtime. We evaluated it and hit a hard wall: the
-  `openclaw` package on npm is an **empty placeholder** (`v0.0.1`,
-  `"description": "Empty placeholder package"`, ships no CLI — verified by
-  probing the built image), and the real OpenClaw distribution is an **always-on
-  daemon** installed via a shell script — architecturally mismatched to a
-  stateless, one-shot container. Rather than fake it, we satisfy the *actual*
-  requirement ("the runtime must actually execute agent logic — not a UI mockup")
-  with a **direct Anthropic integration**: `AnthropicRuntime`
-  ([backend/src/yuno/infrastructure/anthropic_runtime.py](backend/src/yuno/infrastructure/anthropic_runtime.py))
-  runs a real Claude tool-use loop — system prompt from the agent's
-  persona+memory, the agent's granted tools offered to the model, tools executed
-  for real in a sandbox, results fed back, repeat — returning genuine replies +
-  routing verdicts + real token/cost. It sits behind a `Runtime` **port**, so the
-  OpenClaw adapter (and its offline tests) remains as a documented seam, a
-  key-free `DemoRuntime` lets the app run with zero setup, and
-  `YUNO_RUNTIME=anthropic` switches on real execution. Swapping runtimes never
-  touches the engine, guardrails, channels, or eval harness.
-- **Tools → executable, sandboxed.** `shell`/`file_edit`/`file_read`/`git`/`python`
-  run in a **per-run temp workdir** with path-confinement (no `..`/absolute escape),
-  `shell=False` + an argv allowlist (no metacharacter interpretation), a scrubbed
-  env (deployment secrets stripped), and the agent's guardrail blocklist enforced
-  *before* execution; `http` is GET-only with an SSRF guard (no private/loopback/IMDS
-  targets); `kb_search` reads the agent's memory. A test pins that the set of
-  executable tools plus the explicitly declared-only ones exactly equals the domain
-  tool ids — so a granted tool can never silently be a no-op. See
-  [backend/src/yuno/infrastructure/tools/executor.py](backend/src/yuno/infrastructure/tools/executor.py).
-- **Backend → Python + FastAPI.** Eval-first workflow and the team's Python depth.
-  Cost: types are shared with the UI by hand (small, hand-written `types.ts`)
-  rather than one schema.
-- **Persistence → SQLite behind a repository interface, Postgres/RDS for durable
-  runs.** Runs fully local from one command; set `YUNO_DATABASE_URL`/`YUNO_PG_*`
-  (or `enable_rds=true` on AWS) to move the store *and* the LangGraph run-state
-  checkpoints onto Postgres — no inner layer changes.
-- **Transport → WebSocket.** Bidirectional, so the UI can also send control later.
-- **Workflow engine → two engines behind one `Engine` port.** Order, conditions
-  and loops are *data* (nodes + edges in the DB) — "configurable, not hardcoded".
-  The default **custom graph executor** is fully self-contained; a second
-  **LangGraph engine** (`YUNO_ENGINE=langgraph`) compiles the *same* data-model
-  workflow into a `StateGraph` with a **checkpointer**, so a run that times out or
-  crashes can be **resumed from its last checkpoint** (`POST /runs/{id}/resume`).
-  Both engines satisfy the identical golden set, turn for turn (dual-engine gate).
-- **Runs are async + human-gated.** `POST /workflows/{id}/run` returns **202 with a
-  `run_id` immediately** and executes in the background (so a multi-agent run never
-  trips the CloudFront/ALB origin timeout); progress streams over the WebSocket and
-  final state is polled via `GET /runs/{id}`. A **decision gate with no verdict
-  pauses for a human** (`needs_approval`) rather than silently auto-approving.
+## Guardrails, evals, and operations
 
----
+| Concern | How it is handled | Where |
+|---|---|---|
+| Autonomy | `autonomous` proceeds. `supervised` pauses when the turn sets `needs_approval`. `manual` pauses when that flag is set or the turn includes a tool call, including when the model omits the flag. | [`backend/src/yuno/domain/enums.py`](backend/src/yuno/domain/enums.py), [`backend/src/yuno/application/guardrails.py`](backend/src/yuno/application/guardrails.py) |
+| Decision gate | A condition with several out-edges and no verdict or route raises `ApprovalRequired`. The run status becomes `needs_approval`. | `route_condition_out` in [`backend/src/yuno/application/workflow_engine.py`](backend/src/yuno/application/workflow_engine.py). Both engines call it. |
+| Blocked actions | Before a turn is kept, the tool id and the call detail are matched to the agent's blocked list (case-insensitive substring). The sandbox checks shell commands, git args, Python code, and file writes again before they run. | [`backend/src/yuno/application/guardrails.py`](backend/src/yuno/application/guardrails.py), `Guardrails.is_blocked` in [`backend/src/yuno/domain/models.py`](backend/src/yuno/domain/models.py), [`backend/src/yuno/infrastructure/tools/executor.py`](backend/src/yuno/infrastructure/tools/executor.py) |
+| Cost cap | After each agent turn, that agent's spend for the run is compared with `guardrails.cost_cap`. Over the cap, the run status becomes `blocked`. The rate-limit string is stored and editable in the UI. The enforced checks are cost, blocked actions, and approval. | `GuardrailService.check_cost` in [`backend/src/yuno/application/guardrails.py`](backend/src/yuno/application/guardrails.py) |
+| Tool sandbox | `AnthropicRuntime` runs the tools it can execute in a per-run workdir. Paths must stay inside that directory. Subprocesses use `shell=False`, an argv allowlist, and an environment limited to `PATH`, `HOME`, `LANG`, `LC_ALL`, and `TZ`. `http` is GET only, does not follow redirects, and rejects private, loopback, and link-local targets (including the cloud metadata address). `web_search` returns a labeled stub. `docker`, `browser`, `lint`, `sql`, `email`, and `chart` may be granted on an agent and are logged and left out of the model tool list. | [`backend/src/yuno/infrastructure/tools/executor.py`](backend/src/yuno/infrastructure/tools/executor.py), [`backend/src/yuno/infrastructure/anthropic_runtime.py`](backend/src/yuno/infrastructure/anthropic_runtime.py) |
+| Loop safety | Loop edges (`WorkflowEdge.loop`) route work back upstream and increment a loop count. Once a run reaches the step budget of 50 (`DEFAULT_STEP_BUDGET`) without an output, the status becomes `failed`. LangGraph uses that same number as `recursion_limit` and maps `GraphRecursionError` to the same failed status. | [`backend/src/yuno/application/workflow_engine.py`](backend/src/yuno/application/workflow_engine.py), [`backend/src/yuno/application/langgraph_engine.py`](backend/src/yuno/application/langgraph_engine.py) |
+| Durability | LangGraph checkpoints after nodes. With no Postgres URL the saver is in-process (`InMemorySaver`), so resume works in that process. A `postgresql` URL uses `PostgresSaver`, which survives restarts. Optional RDS is `enable_rds` (default false) in Terraform. | [`backend/src/yuno/api/container.py`](backend/src/yuno/api/container.py), [`backend/src/yuno/application/langgraph_engine.py`](backend/src/yuno/application/langgraph_engine.py), [`infra/rds.tf`](infra/rds.tf) |
+| Eval gate | [`backend/scripts/verify.py`](backend/scripts/verify.py) runs ruff, strict mypy, pytest with a coverage report, then `python -m yuno.eval`. Pytest runs all 6 golden scenarios on the custom engine and again on LangGraph. The eval CLI runs those 6 through the custom engine. CI job `backend-gate` runs this script. | [`backend/src/yuno/eval/goldenset.py`](backend/src/yuno/eval/goldenset.py), [`backend/tests/eval/test_goldenset.py`](backend/tests/eval/test_goldenset.py), [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
+| Infrastructure | Terraform defines a VPC, ECR, ECS Fargate, an ALB, EFS, S3, CloudFront, CloudWatch logs, Secrets Manager, and optional RDS. CI job `terraform-validate` runs `terraform fmt -check -recursive`, then `terraform init -backend=false` and `terraform validate`. | [`infra/`](infra/), [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
 
-## Run it (local, one command each)
+Fargate `desired_count` defaults to 1. The live feed is in-process, and the default SQLite file is a single writer (`infra/variables.tf`).
 
-Prereqs: Python 3.12+ and Node 18+ (pnpm).
+## What the tests lock in
 
-```powershell
-# 1. Backend API  (SQLite + demo runtime, seeds sample agents/workflows)
-cd backend
-python -m venv .venv
-./.venv/Scripts/python.exe -m pip install -e ".[dev,server]"
-./.venv/Scripts/python.exe -m yuno.api            # http://127.0.0.1:8000
+The golden set in [`backend/src/yuno/eval/goldenset.py`](backend/src/yuno/eval/goldenset.py) has six scenarios:
 
-# 2. Frontend  (in a second terminal)
-cd frontend
-pnpm install
-pnpm dev                                           # http://127.0.0.1:5173
-```
+| Scenario id | What it locks |
+|---|---|
+| `dev_reject_then_approve` | Reviewer rejects, feedback returns to the coder, a later approval ships |
+| `dev_approve_first_try` | A clean diff ships with loop count 0 |
+| `research_loops_once_then_briefs` | A research loop runs once, then the brief is the terminal output |
+| `support_resolved_from_kb` | The resolvable branch ends at Auto-resolved |
+| `support_escalates_billing` | The other branch ends at Escalated to human |
+| `support_gate_pauses_without_verdict` | No verdict or route pauses at the support gate with `needs_approval` |
 
-Open the UI, click an agent to configure it, open **Workflows → Test run** to watch
-the Dev pipeline execute (coder → reviewer → loops on reject → deployer ships),
-**Monitoring** for the live feed, and **Channel Chat** to message an agent.
+[`backend/tests/application/test_runs_resume.py`](backend/tests/application/test_runs_resume.py) simulates a mid-run failure and checks that LangGraph resume continues from the checkpoint. The same test rejects resume when the engine has no checkpoint.
 
-Convenience: [`dev.ps1`](dev.ps1) starts both. For **real agent execution**, set
-`YUNO_RUNTIME=anthropic` + `ANTHROPIC_API_KEY=sk-ant-…` before launching the API —
-agents then call Claude and run real (sandboxed) tools. For the **durable,
-resumable engine**, set `YUNO_ENGINE=langgraph` (point `YUNO_DATABASE_URL` at
-Postgres to persist checkpoints across restarts; otherwise they live in-process).
-For a **live channel**,
-add `YUNO_SLACK_BOT_TOKEN`+`YUNO_SLACK_APP_TOKEN` (Slack) and/or
-`YUNO_WA_PHONE_NUMBER_ID`+`YUNO_WA_ACCESS_TOKEN`+`YUNO_WA_VERIFY_TOKEN`+`YUNO_WA_APP_SECRET`
-(WhatsApp). With none set, the app runs on a key-free demo runtime + Null channel.
+This repo does not publish a pass rate, coverage percentage, or business metric. Scenario counts above are the length of `GOLDEN_SET` and the assertions in that test file.
 
-### Verify (the promote gate)
+## Quickstart
 
-```powershell
-cd backend && ./.venv/Scripts/python.exe scripts/verify.py   # ruff + mypy + pytest + eval
-cd frontend && pnpm build                                     # typecheck + production build
-```
-
-The backend gate runs ruff, strict mypy, the full pytest suite, and the **eval
-golden set** (6 scenarios, run against **both** engines for parity) — including the
-flagship reject→feedback→approve→ship loop and the undecided-gate-pauses-for-a-human
-safety net. Durable **resume** has its own regression
-([`tests/application/test_runs_resume.py`](backend/tests/application/test_runs_resume.py):
-a run crashes mid-flight, then resumes from its checkpoint). Nothing ships unless
-it's green. See [`backend/README.md`](backend/README.md) for the full harness.
-
----
-
-## Deploy to AWS
-
-Production runs on **CloudFront + S3** (SPA), **ECS Fargate + ALB** (FastAPI,
-WebSocket-capable), and **EFS** (persistent SQLite) — defined in Terraform under
-[`infra/`](infra/). One CloudFront distribution serves the SPA at `/` and proxies
-`/api/*` (incl. the live feed WebSocket) to the ALB, so the app is single-origin.
+Prerequisites: Python 3.12 or newer (`requires-python` in [`backend/pyproject.toml`](backend/pyproject.toml); CI uses 3.12) and Node 18 or newer (CI uses Node 20). Local frontend installs use pnpm. The lockfile is [`frontend/pnpm-lock.yaml`](frontend/pnpm-lock.yaml).
 
 ```bash
-cd infra && terraform init && terraform apply        # base infra
-scripts/deploy-aws.sh v1                              # build+push image, roll service, publish SPA
+# Backend: SQLite, demo runtime, seed agents and workflows when no agents exist yet
+cd backend
+python -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev,server]"
+python -m yuno.api
 ```
 
-**Durable mode (optional, billed).** Set `enable_rds = true` + `engine = "langgraph"`
-in `terraform.tfvars` to provision an **RDS Postgres** instance; the app then keeps
-its store and LangGraph run-state checkpoints in Postgres, so runs survive task
-restarts and are resumable across them. RDS is ~$15–30/mo on top of the base infra
-until `terraform destroy` (or `enable_rds = false`). Left off, the app stays on
-SQLite/EFS with in-process checkpoints.
+The API listens on `http://127.0.0.1:8000` (`YUNO_HOST` / `YUNO_PORT`). Health is `GET /api/health`.
 
-Full runbook (image build, Slack on AWS, durable RDS mode, teardown):
-[`DEPLOY-AWS.md`](DEPLOY-AWS.md). The app is portable — the backend reads its DB
-from `YUNO_DATABASE_URL`/`YUNO_PG_*`/SQLite path and its runtime/engine/channel from
-env, so the same image runs locally, on AWS, or elsewhere.
+```bash
+# Frontend, second terminal
+cd frontend
+pnpm install
+pnpm dev
+```
 
----
+Vite serves `http://127.0.0.1:5173` (port set in [`frontend/vite.config.ts`](frontend/vite.config.ts)). In dev, the client calls `http://127.0.0.1:8000/api` unless `VITE_API` is set.
 
-## Agent communication & the conversation trail
+On Windows, [`dev.ps1`](dev.ps1) starts both processes after the backend venv exists at `backend/.venv` and `pnpm install` has been run in `frontend/`.
 
-`POST /workflows/{id}/run` accepts the run and returns **202 + a `run_id`
-immediately**; the graph executes in a background thread (so a long multi-agent run
-never trips an origin timeout). Each agent turn is dispatched to the runtime, every
-agent→agent handoff is **persisted** to the message store (the exact log the
-monitoring view renders), conditions route on the agent's verdict, and `loop` edges
-send feedback back upstream (with a step budget so a non-converging loop fails loud
-rather than hangs). Guardrails (blocked actions, cost cap, approval) are enforced on
-every turn; a decision gate with **no verdict pauses for a human** (`needs_approval`)
-instead of auto-approving. Poll `GET /runs/{id}` for status and
-`GET /runs/{id}/messages` for the full trail. On the LangGraph engine, a stalled or
-crashed run can be continued from its last checkpoint with
-`POST /runs/{id}/resume`.
+Real Claude execution:
 
-A human chats an agent via **Slack** (Socket Mode, outbound) or **WhatsApp** (Cloud
-API webhook at `/api/channels/whatsapp`, `X-Hub-Signature-256` verified), or
-`POST /channels/inbound`; all go through the same `ChannelService`, which applies
-the agent's guardrails (e.g. a support bot asked for a refund **escalates** instead
-of complying) and persists the exchange.
+```bash
+export YUNO_RUNTIME=anthropic
+export ANTHROPIC_API_KEY="your key"
+python -m yuno.api
+```
 
----
+Durable engine. Checkpoints stay in-process until a Postgres URL is configured:
 
-## Extending
+```bash
+export YUNO_ENGINE=langgraph
+# optional, required for checkpoints that survive a restart:
+# export YUNO_DATABASE_URL="postgresql+psycopg://user:pass@host:5432/yuno"
+```
 
-**Add a workflow template** — append a `Template` to `SEED_TEMPLATES` and a
-`Workflow` (nodes + edges) to `SEED_WORKFLOWS` in
-[`backend/src/yuno/eval/seeds.py`](backend/src/yuno/eval/seeds.py); the graph
-invariants validate it at construction. Add a golden `Scenario` in `goldenset.py`
-to lock in its behaviour. It appears in the API/UI automatically.
+Slack needs `YUNO_SLACK_BOT_TOKEN` and `YUNO_SLACK_APP_TOKEN`. WhatsApp needs `YUNO_WA_PHONE_NUMBER_ID`, `YUNO_WA_ACCESS_TOKEN`, `YUNO_WA_VERIFY_TOKEN`, and `YUNO_WA_APP_SECRET`. With none of the channel variables set, outbound delivery uses a null gateway. The runtime stays `demo` unless `YUNO_RUNTIME` is changed.
 
-**Add a messaging channel** — implement the `ChannelGateway` port
-([`application/ports.py`](backend/src/yuno/application/ports.py)) in a new
-`infrastructure/<channel>/` module (model `SlackGateway` in
-[`infrastructure/slack/`](backend/src/yuno/infrastructure/slack/), or
-[`infrastructure/whatsapp/`](backend/src/yuno/infrastructure/whatsapp/) for an
-inbound-webhook channel), register it in
-`api/container.py::_build_channel_gateway` (the `CompositeChannelGateway` routes
-per channel so multiple coexist), and add the channel to the `Channel` enum. The
-`ChannelService` round-trip and tests are channel-agnostic.
+OpenClaw:
 
-**Add an executable tool** — add a JSON-schema entry to `TOOL_SCHEMAS` and a
-handler to `SandboxToolExecutor._dispatch` in
-[`infrastructure/tools/executor.py`](backend/src/yuno/infrastructure/tools/executor.py),
-and the tool id to `TOOL_IDS` in `domain/enums.py`. The `AnthropicRuntime`
-automatically offers any granted tool to the model and runs it sandboxed; the
-guardrail blocklist applies for free.
+```bash
+export YUNO_RUNTIME=openclaw
+```
 
-**Add an agent-configurable dimension** — add the field to the `Agent` entity
-([`domain/models.py`](backend/src/yuno/domain/models.py)) with its invariant; it
-flows through the JSON-blob persistence and the API unchanged. Add a UI control in
-[`frontend/src/views/AgentDetail.tsx`](frontend/src/views/AgentDetail.tsx).
+Promote gate, from a machine with the backend extra installed:
 
----
+```bash
+cd backend && python scripts/verify.py
+cd frontend && pnpm build
+```
+
+`pnpm build` runs `tsc && vite build`. CI does not call pnpm. The `frontend-build` job uses Node 20, runs `npm ci || npm install`, then `npm run build`, which is the same `tsc && vite build` script.
+
+## AWS
+
+The runbook is [`DEPLOY-AWS.md`](DEPLOY-AWS.md). Terraform is in [`infra/`](infra/). CloudFront serves the SPA at `/` and proxies `/api/*`, including the WebSocket, to the ALB. Set `engine = "langgraph"` and `enable_rds = true` when checkpoints should live in RDS. `enable_rds` defaults to false.
+
+## Tech stack
+
+Python 3.12+, FastAPI, LangGraph, the Anthropic SDK, SQLite or Postgres, React 18, TypeScript, Vite 5, WebSocket, Slack Socket Mode (`slack-sdk`), WhatsApp Cloud API webhooks, Docker, Terraform, and AWS (CloudFront, S3, ECS Fargate, ALB, EFS, ECR, optional RDS, Secrets Manager).
 
 ## Repository layout
 
 ```text
-backend/    Python: domain, application (custom + langgraph engines / guardrails /
-            channels / runs), infrastructure (anthropic_runtime, tools sandbox,
-            sqlite, openclaw, slack, whatsapp, realtime), api (FastAPI),
-            eval (golden set)
-frontend/   React + TS + Vite SPA (the six screens), design tokens from design/styles.css
-design/     original HTML/JSX design reference (not production code)
+backend/          Python package yuno: domain, application, infrastructure, api, eval
+frontend/         React + TypeScript + Vite SPA
+infra/            Terraform
+design/           Original UI reference (not the production app)
+DEPLOY-AWS.md     AWS runbook
+dev.ps1           Windows helper that starts the API and Vite
 ```
 
----
+Architecture notes that ship with the repo: [`Architecture.html`](Architecture.html) and [`Yuno Architecture.pptx`](Yuno%20Architecture.pptx).
 
 ## License
 
